@@ -59,6 +59,15 @@ internal class ClickThroughToolStrip : ToolStrip
     }
 }
 
+internal sealed class BufferedPanel : Panel
+{
+    public BufferedPanel()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        UpdateStyles();
+    }
+}
+
 // 子コントロールを個別に再描画せず、1枚の画像として滑らかにフェードさせる。
 internal sealed class FadeSnapshotControl : Control
 {

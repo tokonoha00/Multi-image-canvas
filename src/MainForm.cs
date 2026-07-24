@@ -60,6 +60,7 @@ internal sealed partial class MainForm : Form
     // WndProc メッセージ/ヒットテスト定数
     private const int WM_NCCALCSIZE = 0x0083;
     private const int WM_GETMINMAXINFO = 0x0024;
+    private const int WM_SETCURSOR = 0x0020;
     private const int WM_NCHITTEST = 0x0084;
     private const int WM_NCACTIVATE = 0x0086;
     private const int WM_NCPAINT = 0x0085;
@@ -68,6 +69,14 @@ internal sealed partial class MainForm : Form
     private const int WM_NCLBUTTONDOWN = 0x00A1;
     private const int WM_NCLBUTTONUP = 0x00A2;
     private const int HTMAXBUTTON = 9;
+    private const int HTLEFT = 10;
+    private const int HTRIGHT = 11;
+    private const int HTTOP = 12;
+    private const int HTTOPLEFT = 13;
+    private const int HTTOPRIGHT = 14;
+    private const int HTBOTTOM = 15;
+    private const int HTBOTTOMLEFT = 16;
+    private const int HTBOTTOMRIGHT = 17;
     private const int TME_LEAVE = 0x00000002;
     private const int TME_NONCLIENT = 0x00000010;
 
@@ -129,7 +138,7 @@ internal sealed partial class MainForm : Form
     private static readonly HttpClient Http = new();
 
     // 右サイドバー
-    private readonly Panel _rightPanel = new();
+    private readonly BufferedPanel _rightPanel = new();
     private readonly Panel _sidebarContent = new();
     private Panel? _sidebarHeader;
     private Control? _sidebarPathPanel;
@@ -139,7 +148,7 @@ internal sealed partial class MainForm : Form
     private ThumbnailView? _thumbs;
     private LayerPanel? _layers;
     private Panel? _treeArea;
-    private readonly Panel _overlayFrame = new();
+    private readonly BufferedPanel _overlayFrame = new();
     private readonly GamingButton _sidebarOverlayBtn = new();
     private Button? _viewTreeBtn, _viewThumbsBtn, _viewLayersBtn;
     private string _sidebarView = "tree";
@@ -1292,6 +1301,7 @@ internal sealed partial class MainForm : Form
             ReleaseCapture();
             SendMessage(Handle, 0xA1, 0x2, 0);
         };
+        WireTopResizeCursor(_sessionTitleLabel);
         Controls.Add(_sessionTitleLabel);
         UpdateSessionTitle();
     }
@@ -2354,6 +2364,17 @@ internal sealed partial class MainForm : Form
 
             BeginWindowMove();
         };
+        WireTopResizeCursor(strip);
+    }
+
+    private void WireTopResizeCursor(Control control)
+    {
+        control.MouseMove += (_, _) =>
+        {
+            var resizeCursor = CursorForHitTest(GetResizeHitTest(Cursor.Position, 8));
+            control.Cursor = resizeCursor ?? Cursors.Default;
+        };
+        control.MouseLeave += (_, _) => control.Cursor = Cursors.Default;
     }
 
     private void BeginWindowMove()
@@ -2369,9 +2390,9 @@ internal sealed partial class MainForm : Form
         if (formPoint.Y >= grip) return false;
 
         ReleaseCapture();
-        if (formPoint.X < grip) SendMessage(Handle, 0xA1, 13, 0); // HTTOPLEFT
-        else if (formPoint.X > ClientSize.Width - grip) SendMessage(Handle, 0xA1, 14, 0); // HTTOPRIGHT
-        else SendMessage(Handle, 0xA1, 12, 0); // HTTOP
+        if (formPoint.X < grip) SendMessage(Handle, 0xA1, HTTOPLEFT, 0);
+        else if (formPoint.X > ClientSize.Width - grip) SendMessage(Handle, 0xA1, HTTOPRIGHT, 0);
+        else SendMessage(Handle, 0xA1, HTTOP, 0);
         return true;
     }
 
@@ -2448,7 +2469,11 @@ internal sealed partial class MainForm : Form
 
         _canvas.SizeChanged += (_, _) =>
         {
-            if (_editorUiBuilt) UpdateSidebarBounds();
+            if (_editorUiBuilt)
+            {
+                if (_liveResizing) UpdateSidebarPositionsDuringResize();
+                else UpdateSidebarBounds();
+            }
             UpdateViewerNavPanelBounds();
             if (_archiveBrowserBuilt) UpdateArchiveBrowserBounds();
         };
@@ -3192,7 +3217,6 @@ internal sealed partial class MainForm : Form
         _rightPanel.BackColor = Theme.Current.Surface;
         _sidebarContent.BackColor = Theme.Current.Surface;
         if (_treeArea != null) _treeArea.BackColor = Theme.Current.TreeBg;
-        ApplyRoundedRegion(_rightPanel, CornerRadius + 4);
 
         // オーバーレイ設定パネルはファイル選択画面の下部に重ねる
         int settingsHeight = Math.Min(OverlaySettingsHeight, Math.Max(60, clientHeight - margin * 2));
@@ -3201,6 +3225,29 @@ internal sealed partial class MainForm : Form
         _overlaySettingsPanel.Location = new Point(rightX, settingsY);
 
         UpdateItemPanelPosition();
+    }
+
+    private void UpdateSidebarPositionsDuringResize()
+    {
+        int margin = 12;
+        int gap = 12;
+        int clientWidth = Math.Max(1, _canvas.ClientSize.Width);
+        int clientHeight = Math.Max(1, _canvas.ClientSize.Height);
+        int scrollbarInset = Math.Max(margin, CanvasSurface.ScrollbarSafeInset);
+
+        int overlayX = Math.Max(margin, clientWidth - scrollbarInset - _overlayFrame.Width);
+        int overlayY = Math.Max(margin, clientHeight - scrollbarInset - _overlayFrame.Height);
+        _overlayFrame.Location = new Point(overlayX, overlayY);
+
+        int pickerX = Math.Max(margin, clientWidth - scrollbarInset - _rightPanel.Width);
+        _rightPanel.Location = new Point(pickerX, margin);
+
+        if (_overlaySettingsPanel.Visible)
+        {
+            int settingsX = Math.Max(margin, clientWidth - scrollbarInset - _overlaySettingsPanel.Width);
+            int settingsY = Math.Max(margin, overlayY - gap - _overlaySettingsPanel.Height);
+            _overlaySettingsPanel.Location = new Point(settingsX, settingsY);
+        }
     }
 
     // ===== キャンバスイベント =====
@@ -4133,6 +4180,7 @@ internal sealed partial class MainForm : Form
         base.OnResizeEnd(e);
         _liveResizing = false;
         _canvas.LiveResizeRendering = false;
+        if (_editorUiBuilt) UpdateSidebarBounds();
         _canvas.Invalidate();
         if (_viewerMode) ShowViewerChrome();
         UpdateWindowRegion();
@@ -4301,9 +4349,29 @@ internal sealed partial class MainForm : Form
             return;
         }
 
+        if (m.Msg == WM_SETCURSOR)
+        {
+            int hitTest = unchecked((short)(m.LParam.ToInt64() & 0xffff));
+            Cursor? resizeCursor = CursorForHitTest(hitTest);
+            if (resizeCursor != null)
+            {
+                Cursor.Current = resizeCursor;
+                m.Result = new IntPtr(1);
+                return;
+            }
+        }
+
         if (m.Msg == WM_NCHITTEST)
         {
             var screenPt = DecodeScreenPoint(m.LParam);
+
+            // 外周のリサイズ判定を最優先にし、キャプションボタン上でも見た目と動作を揃える
+            int resizeHitTest = GetResizeHitTest(screenPt, gripSize);
+            if (resizeHitTest != 0)
+            {
+                m.Result = resizeHitTest;
+                return;
+            }
 
             // 最大化ボタン上ならスナップレイアウトを出すため HTMAXBUTTON を返す
             var maxRect = GetMaximizeButtonScreenRect();
@@ -4313,28 +4381,38 @@ internal sealed partial class MainForm : Form
                 return;
             }
 
-            var pos = PointToClient(screenPt);
-
-            // 最大化中は端リサイズを無効化する
-            if (WindowState != FormWindowState.Maximized)
-            {
-                bool left = pos.X < gripSize;
-                bool right = pos.X > ClientSize.Width - gripSize;
-                bool top = pos.Y < gripSize;
-                bool bottom = pos.Y > ClientSize.Height - gripSize;
-
-                if (top && left) { m.Result = 13; return; }
-                if (top && right) { m.Result = 14; return; }
-                if (bottom && left) { m.Result = 16; return; }
-                if (bottom && right) { m.Result = 17; return; }
-                if (top) { m.Result = 12; return; }
-                if (bottom) { m.Result = 15; return; }
-                if (left) { m.Result = 10; return; }
-                if (right) { m.Result = 11; return; }
-            }
         }
         base.WndProc(ref m);
     }
+
+    private int GetResizeHitTest(Point screenPoint, int gripSize)
+    {
+        if (WindowState == FormWindowState.Maximized) return 0;
+        var pos = PointToClient(screenPoint);
+        bool left = pos.X < gripSize;
+        bool right = pos.X > ClientSize.Width - gripSize;
+        bool top = pos.Y < gripSize;
+        bool bottom = pos.Y > ClientSize.Height - gripSize;
+
+        if (top && left) return HTTOPLEFT;
+        if (top && right) return HTTOPRIGHT;
+        if (bottom && left) return HTBOTTOMLEFT;
+        if (bottom && right) return HTBOTTOMRIGHT;
+        if (top) return HTTOP;
+        if (bottom) return HTBOTTOM;
+        if (left) return HTLEFT;
+        if (right) return HTRIGHT;
+        return 0;
+    }
+
+    private static Cursor? CursorForHitTest(int hitTest) => hitTest switch
+    {
+        HTLEFT or HTRIGHT => Cursors.SizeWE,
+        HTTOP or HTBOTTOM => Cursors.SizeNS,
+        HTTOPLEFT or HTBOTTOMRIGHT => Cursors.SizeNWSE,
+        HTTOPRIGHT or HTBOTTOMLEFT => Cursors.SizeNESW,
+        _ => null,
+    };
 
     internal static Point DecodeScreenPoint(IntPtr lParam)
     {
