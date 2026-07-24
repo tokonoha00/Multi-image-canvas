@@ -54,6 +54,28 @@ public class WindowHitTestTests
     }
 }
 
+public class ViewerChromeTests
+{
+    [Fact]
+    public void FadeWaitsForTwoSeconds()
+    {
+        var started = new DateTime(2026, 7, 25, 0, 0, 0, DateTimeKind.Utc);
+
+        Assert.False(MainForm.ShouldBeginViewerChromeFade(started, started.AddMilliseconds(1999)));
+        Assert.True(MainForm.ShouldBeginViewerChromeFade(started, started.AddMilliseconds(2000)));
+    }
+
+    [Fact]
+    public void FadeProgressUsesElapsedTimeAndClamps()
+    {
+        var started = new DateTime(2026, 7, 25, 0, 0, 0, DateTimeKind.Utc);
+
+        Assert.Equal(0f, MainForm.GetViewerChromeFadeProgress(started, started.AddMilliseconds(-1)));
+        Assert.Equal(0.5f, MainForm.GetViewerChromeFadeProgress(started, started.AddMilliseconds(160)), 3);
+        Assert.Equal(1f, MainForm.GetViewerChromeFadeProgress(started, started.AddMilliseconds(500)));
+    }
+}
+
 public class GeometryTests
 {
     [Fact]

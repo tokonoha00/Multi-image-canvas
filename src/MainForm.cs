@@ -204,9 +204,11 @@ internal sealed partial class MainForm : Form
     private Label? _viewerPageLabel;
     private Button? _viewerPrevBtn, _viewerNextBtn, _viewerFullscreenBtn;
     private readonly System.Windows.Forms.Timer _viewerChromeTimer = new() { Interval = 16 };
+    private readonly FadeSnapshotControl _viewerNavFade = new();
     private DateTime _lastViewerActivity = DateTime.UtcNow;
     private Point _lastCursorScreenPos = Point.Empty;
-    private float _viewerChromeOpacity;
+    private DateTime? _viewerFadeStarted;
+    private bool _viewerPointerInside;
     private List<string> _viewerFiles = [];
     private int _viewerFileIndex = -1;
     private string? _viewerCurrentPath;
@@ -229,6 +231,8 @@ internal sealed partial class MainForm : Form
     private bool _archiveBrowserBuilt;
 
     private const int CornerRadius = 14;
+    private const int ViewerChromeDelayMs = 2_000;
+    private const int ViewerChromeFadeMs = 320;
 
     public MainForm(string[]? startupArgs = null)
     {
@@ -254,6 +258,7 @@ internal sealed partial class MainForm : Form
         BackColor = Theme.Current.Background;
         ForeColor = Theme.Current.TextPrimary;
         DoubleBuffered = true;
+        SetStyle(ControlStyles.ResizeRedraw, true);
 
         try { Font = new Font("Segoe UI Variable Display", 9f); }
         catch { try { Font = new Font("Segoe UI", 9f); } catch { /* フォールバック */ } }
@@ -574,6 +579,11 @@ internal sealed partial class MainForm : Form
                 56,
                 220)).ToArray();
             const int trailingActionsWidth = 168;
+            _tabContentWidth = Math.Max(
+                _docTabs.Padding.Horizontal + widths.Sum(width => width + 2) + trailingActionsWidth,
+                _docTabsViewport.ClientSize.Width);
+            // 項目追加前に全内容分の幅を確保し、ToolStrip内部のOverflow配置を発生させない。
+            _docTabs.SetBounds(_docTabs.Left, 0, _tabContentWidth, _docTabsViewport.ClientSize.Height);
 
             int start = Math.Clamp(_tabScrollOffset, 0, _docs.Count - 1);
             if (ensureActiveVisible && _activeDocIndex >= 0)
@@ -825,6 +835,8 @@ internal sealed partial class MainForm : Form
         _docTools.PerformLayout();
         int toolsWidth = _docTools.Padding.Horizontal + _docTools.Items.Cast<ToolStripItem>()
             .Sum(item => item.Width + item.Margin.Horizontal);
+        toolsWidth = Math.Max(toolsWidth,
+            _docTools.GetPreferredSize(new Size(int.MaxValue, _docBar.ClientSize.Height)).Width) + 2;
         toolsWidth = Math.Min(toolsWidth, Math.Max(0, _docBar.ClientSize.Width - 80));
         _docTabsViewport.SetBounds(0, 0, _docBar.ClientSize.Width - toolsWidth, _docBar.ClientSize.Height);
         _docTools.SetBounds(_docBar.ClientSize.Width - toolsWidth, 0, toolsWidth, _docBar.ClientSize.Height);
@@ -1280,8 +1292,6 @@ internal sealed partial class MainForm : Form
             ReleaseCapture();
             SendMessage(Handle, 0xA1, 0x2, 0);
         };
-        _sessionTitleLabel.MouseMove += (_, e) => _sessionTitleLabel.Cursor = GetTitleBarCursor(_sessionTitleLabel, e.Location);
-        _sessionTitleLabel.MouseLeave += (_, _) => _sessionTitleLabel.Cursor = Cursors.Default;
         Controls.Add(_sessionTitleLabel);
         UpdateSessionTitle();
     }
@@ -1825,7 +1835,7 @@ internal sealed partial class MainForm : Form
         _viewerNavPanel.Controls.Add(layout);
 
         _viewerChromeTimer.Tick += (_, _) => UpdateViewerChrome();
-        ApplyViewerNavOpacity(0f);
+        ApplyViewerNavTheme();
     }
 
     private Button ViewerNavButton(string text, string tooltip)
@@ -1868,10 +1878,14 @@ internal sealed partial class MainForm : Form
         int contentWidth = Math.Min(Math.Max(desiredContentWidth, fullSize.Width), contentMaxWidth);
         int width = contentWidth + _viewerNavPanel.Padding.Horizontal;
 
-        _viewerNavPanel.Size = new Size(width, height);
-        _viewerNavPanel.Location = new Point(
+        var nextBounds = new Rectangle(
             (_canvas.ClientSize.Width - width) / 2,
-            _canvas.ClientSize.Height - height - 20);
+            _canvas.ClientSize.Height - height - 20,
+            width,
+            height);
+        bool sizeChanged = _viewerNavPanel.Size != nextBounds.Size;
+        _viewerNavPanel.Bounds = nextBounds;
+        if (_viewerNavFade.Visible) _viewerNavFade.Bounds = nextBounds;
 
         _navFlow.Bounds = new Rectangle(_viewerNavPanel.Padding.Left, _viewerNavPanel.Padding.Top, contentWidth, height - _viewerNavPanel.Padding.Vertical);
 
@@ -1888,7 +1902,7 @@ internal sealed partial class MainForm : Form
             if (hasPage && _pageGroup != null) { _pageGroup.Location = new Point(x, 0); x += pageSize.Width + gap; }
             if (_viewerFullscreenBtn != null) _viewerFullscreenBtn.Location = new Point(Math.Min(x, Math.Max(0, contentWidth - fullSize.Width)), 0);
         }
-        ApplyRoundedRegion(_viewerNavPanel, 12);
+        if (sizeChanged) ApplyRoundedRegion(_viewerNavPanel, 12);
         _viewerNavPanel.BringToFront();
     }
 
@@ -1917,11 +1931,11 @@ internal sealed partial class MainForm : Form
         if (!_viewerMode) return;
         _lastViewerActivity = DateTime.UtcNow;
         _lastCursorScreenPos = Cursor.Position;
+        _viewerPointerInside = Bounds.Contains(_lastCursorScreenPos);
+        CancelViewerNavFade();
         _viewerNavPanel.Visible = true;
         UpdateViewerNavPanelBounds();
         _viewerNavPanel.BringToFront();
-        _viewerChromeOpacity = 1f;
-        ApplyViewerNavOpacity(_viewerChromeOpacity);
         if (!_viewerChromeTimer.Enabled) _viewerChromeTimer.Start();
     }
 
@@ -1930,66 +1944,82 @@ internal sealed partial class MainForm : Form
         if (!_viewerMode)
         {
             _viewerNavPanel.Visible = false;
+            CancelViewerNavFade();
             return;
         }
 
         // グローバルカーソルの実際の移動だけを「操作あり」とみなす (擬似MouseMoveに惑わされない)
+        var now = DateTime.UtcNow;
         var cursor = Cursor.Position;
         bool pointerInside = Bounds.Contains(cursor);
         int dx = Math.Abs(cursor.X - _lastCursorScreenPos.X);
         int dy = Math.Abs(cursor.Y - _lastCursorScreenPos.Y);
-        if (pointerInside && (dx > 1 || dy > 1))
+        bool moved = dx > 1 || dy > 1;
+        if (pointerInside && (moved || !_viewerPointerInside))
         {
-            _lastViewerActivity = DateTime.UtcNow;
+            _lastViewerActivity = now;
+            if (_viewerFadeStarted != null || !_viewerNavPanel.Visible) ShowViewerChrome();
         }
+        else if (!pointerInside && _viewerPointerInside)
+        {
+            // ウィンドウから離れた時点からも同じ2秒を数える。
+            _lastViewerActivity = now;
+            if (_viewerFadeStarted != null || !_viewerNavPanel.Visible) ShowViewerChrome();
+        }
+        _viewerPointerInside = pointerInside;
         _lastCursorScreenPos = cursor;
 
-        // ウィンドウ外に出る or 3秒間カーソルが動かない → フェードアウト
-        bool active = pointerInside && (DateTime.UtcNow - _lastViewerActivity).TotalSeconds < 3;
-        var step = active ? 0.05f : -0.04f;
-        _viewerChromeOpacity = Math.Clamp(_viewerChromeOpacity + step, 0f, 1f);
-
-        if (_viewerChromeOpacity <= 0f)
+        if (!ShouldBeginViewerChromeFade(_lastViewerActivity, now))
         {
-            var oldBounds = _viewerNavPanel.Bounds;
-            _viewerNavPanel.Visible = false;
-            _canvas.Invalidate(oldBounds, true);
-            _canvas.Update();
             return;
         }
 
-        _viewerNavPanel.Visible = true;
-        ApplyViewerNavOpacity(_viewerChromeOpacity);
+        if (_viewerFadeStarted == null) BeginViewerNavFade(now);
+        if (_viewerFadeStarted is not { } started) return;
+
+        float progress = GetViewerChromeFadeProgress(started, now);
+        float eased = progress * progress * (3f - 2f * progress);
+        _viewerNavFade.Opacity = 1f - eased;
+        if (progress < 1f) return;
+
+        var oldBounds = _viewerNavFade.Bounds;
+        _viewerNavFade.Visible = false;
+        _viewerNavFade.ClearSnapshot();
+        _viewerFadeStarted = null;
+        _canvas.Invalidate(oldBounds, true);
     }
 
-    private void ApplyViewerNavOpacity(float opacity)
+    private void BeginViewerNavFade(DateTime now)
+    {
+        if (!_viewerNavPanel.Visible || _viewerNavPanel.Width <= 0 || _viewerNavPanel.Height <= 0) return;
+        var snapshot = new Bitmap(_viewerNavPanel.Width, _viewerNavPanel.Height);
+        _viewerNavPanel.DrawToBitmap(snapshot, _viewerNavPanel.ClientRectangle);
+        _viewerNavFade.Bounds = _viewerNavPanel.Bounds;
+        _viewerNavFade.SetSnapshot(snapshot);
+        ApplyRoundedRegion(_viewerNavFade, 12);
+        _viewerNavPanel.Visible = false;
+        _viewerNavFade.Visible = true;
+        _viewerNavFade.BringToFront();
+        _viewerFadeStarted = now;
+    }
+
+    private void CancelViewerNavFade()
+    {
+        if (_viewerNavFade.Visible)
+        {
+            var oldBounds = _viewerNavFade.Bounds;
+            _viewerNavFade.Visible = false;
+            _canvas.Invalidate(oldBounds, true);
+        }
+        _viewerNavFade.ClearSnapshot();
+        _viewerFadeStarted = null;
+    }
+
+    private void ApplyViewerNavTheme()
     {
         var t = Theme.Current;
-        _viewerNavPanel.BackColor = Blend(t.CanvasBg, t.Surface, opacity * 0.95f);
-
-        var fore = Blend(t.CanvasBg, t.TextPrimary, opacity);
-        foreach (Control c in _viewerNavPanel.Controls)
-        {
-            ApplyViewerNavControlOpacity(c, opacity, fore);
-        }
-    }
-
-    private void ApplyViewerNavControlOpacity(Control control, float opacity, Color fore)
-    {
-        control.ForeColor = fore;
-        if (control is RoundedFlatButton btn)
-        {
-            btn.BaseColor = Blend(Theme.Current.CanvasBg, Theme.Current.ButtonBg, opacity);
-        }
-        else if (control is ComboBox combo)
-        {
-            combo.BackColor = Blend(Theme.Current.CanvasBg, Theme.Current.Surface, opacity);
-        }
-        else if (control is FlatSlider slider)
-        {
-            slider.BackColor = Blend(Theme.Current.CanvasBg, Theme.Current.Surface, opacity);
-        }
-        foreach (Control child in control.Controls) ApplyViewerNavControlOpacity(child, opacity, fore);
+        _viewerNavPanel.BackColor = Blend(t.CanvasBg, t.Surface, 0.95f);
+        foreach (Control child in _viewerNavPanel.Controls) ApplyThemeRecursive(child, t);
     }
 
     private static Color Blend(Color from, Color to, float amount)
@@ -2000,6 +2030,12 @@ internal sealed partial class MainForm : Form
             (int)(from.G + (to.G - from.G) * amount),
             (int)(from.B + (to.B - from.B) * amount));
     }
+
+    internal static bool ShouldBeginViewerChromeFade(DateTime lastActivity, DateTime now) =>
+        (now - lastActivity).TotalMilliseconds >= ViewerChromeDelayMs;
+
+    internal static float GetViewerChromeFadeProgress(DateTime started, DateTime now) =>
+        Math.Clamp((float)(now - started).TotalMilliseconds / ViewerChromeFadeMs, 0f, 1f);
 
     private void ToggleViewerFullscreen()
     {
@@ -2056,6 +2092,7 @@ internal sealed partial class MainForm : Form
         var viewerDoc = ActiveDoc;
         _viewerChromeTimer.Stop();
         _viewerNavPanel.Visible = false;
+        CancelViewerNavFade();
         SetGifControlsVisible(false);
         _canvas.ReadOnlyView = false;
         _canvas.ShutdownViewerAnimation(); // 自前駆動をやめてImageAnimatorへ戻す
@@ -2294,16 +2331,6 @@ internal sealed partial class MainForm : Form
             return item == null || item is ToolStripLabel;
         }
 
-        strip.MouseMove += (_, e) =>
-        {
-            if (!IsDraggableSpot(strip, e.Location))
-            {
-                strip.Cursor = Cursors.Default;
-                return;
-            }
-            strip.Cursor = GetTitleBarCursor(strip, e.Location);
-        };
-        strip.MouseLeave += (_, _) => strip.Cursor = Cursors.Default;
         strip.MouseDown += (s, e) =>
         {
             if (e.Button != MouseButtons.Left) return;
@@ -2333,21 +2360,6 @@ internal sealed partial class MainForm : Form
     {
         ReleaseCapture();
         SendMessage(Handle, 0xA1, 0x2, 0); // HTCAPTION: ウィンドウドラッグ
-    }
-
-    private Cursor GetTitleBarCursor(Control control, Point localPoint)
-    {
-        const int grip = 8;
-        var p = PointToClient(control.PointToScreen(localPoint));
-        var left = p.X < grip;
-        var right = p.X > ClientSize.Width - grip;
-        var top = p.Y < grip;
-
-        if (top && left) return Cursors.SizeNWSE;
-        if (top && right) return Cursors.SizeNESW;
-        if (top) return Cursors.SizeNS;
-        if (left || right) return Cursors.SizeWE;
-        return Cursors.Default;
     }
 
     private bool TryBeginTopResize(Control control, Point localPoint)
@@ -2423,6 +2435,7 @@ internal sealed partial class MainForm : Form
         BuildViewerNavPanel();
 
         _canvas.Controls.Add(_viewerNavPanel);
+        _canvas.Controls.Add(_viewerNavFade);
 
         ApplyRoundedRegion(_viewerNavPanel, 12);
 
@@ -2431,6 +2444,7 @@ internal sealed partial class MainForm : Form
         Controls.Add(_viewerBar);
 
         _viewerNavPanel.BringToFront();
+        _viewerNavFade.BringToFront();
 
         _canvas.SizeChanged += (_, _) =>
         {
@@ -4104,6 +4118,13 @@ internal sealed partial class MainForm : Form
     protected override void OnResizeBegin(EventArgs e)
     {
         _liveResizing = true;
+        _canvas.LiveResizeRendering = _viewerMode;
+        if (_viewerMode)
+        {
+            _viewerChromeTimer.Stop();
+            _viewerNavPanel.Visible = false;
+            CancelViewerNavFade();
+        }
         base.OnResizeBegin(e);
     }
 
@@ -4111,6 +4132,9 @@ internal sealed partial class MainForm : Form
     {
         base.OnResizeEnd(e);
         _liveResizing = false;
+        _canvas.LiveResizeRendering = false;
+        _canvas.Invalidate();
+        if (_viewerMode) ShowViewerChrome();
         UpdateWindowRegion();
         QueueOverlaySizeSync();
     }
@@ -4629,6 +4653,7 @@ internal sealed partial class MainForm : Form
         ApplyThemeRecursive(_overlaySettingsPanel, t);
         ApplyThemeRecursive(_overlayFrame, t);
         ApplyThemeRecursive(_archiveBrowserPanel, t);
+        ApplyViewerNavTheme();
         _archiveTree.BackColor = t.Surface;
         _archiveTree.ForeColor = t.TextPrimary;
         ApplyTreeTheme2(t);

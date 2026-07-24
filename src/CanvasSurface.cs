@@ -130,6 +130,7 @@ internal sealed class CanvasSurface : Control
 
     public float Zoom => _doc?.Zoom ?? 1f;
     public PointF ScrollOffset => _doc?.Scroll ?? PointF.Empty;
+    public bool LiveResizeRendering { get; set; }
 
     public CanvasSurface()
     {
@@ -1658,7 +1659,8 @@ internal sealed class CanvasSurface : Control
         base.OnPaint(e);
         var g = e.Graphics;
         var t = Theme.Current;
-        var fastRender = _dragMode != DragMode.None && _dragMode != DragMode.Move || _isPanning || _isDraggingVScroll || _isDraggingHScroll;
+        var fastRender = LiveResizeRendering || _dragMode != DragMode.None && _dragMode != DragMode.Move
+            || _isPanning || _isDraggingVScroll || _isDraggingHScroll;
         g.SmoothingMode = fastRender ? SmoothingMode.None : SmoothingMode.AntiAlias;
         g.InterpolationMode = fastRender ? InterpolationMode.NearestNeighbor : InterpolationMode.HighQualityBicubic;
 

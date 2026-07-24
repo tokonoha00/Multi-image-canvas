@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Windows.Forms;
 
 namespace MultiImageCanvas;
@@ -45,10 +46,73 @@ internal sealed class MenuBarStrip : MenuStrip
 // 非アクティブ状態からの最初のクリックを食わないToolStrip (タブバー・ビュアーバー用)
 internal class ClickThroughToolStrip : ToolStrip
 {
+    protected override void OnLayout(LayoutEventArgs e)
+    {
+        base.OnLayout(e);
+        if (!CanOverflow) OverflowButton.Visible = false;
+    }
+
     protected override void WndProc(ref Message m)
     {
         base.WndProc(ref m);
         if (m.Msg == 0x0021 && m.Result == (IntPtr)2) m.Result = (IntPtr)1;
+    }
+}
+
+// 子コントロールを個別に再描画せず、1枚の画像として滑らかにフェードさせる。
+internal sealed class FadeSnapshotControl : Control
+{
+    private Bitmap? _snapshot;
+    private float _opacity = 1f;
+
+    public float Opacity
+    {
+        get => _opacity;
+        set
+        {
+            var next = Math.Clamp(value, 0f, 1f);
+            if (Math.Abs(_opacity - next) < 0.001f) return;
+            _opacity = next;
+            Invalidate();
+        }
+    }
+
+    public FadeSnapshotControl()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
+                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
+        BackColor = Color.Transparent;
+        TabStop = false;
+        Visible = false;
+    }
+
+    public void SetSnapshot(Bitmap snapshot)
+    {
+        _snapshot?.Dispose();
+        _snapshot = snapshot;
+        _opacity = 1f;
+        Invalidate();
+    }
+
+    public void ClearSnapshot()
+    {
+        _snapshot?.Dispose();
+        _snapshot = null;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        if (_snapshot == null || _opacity <= 0f) return;
+        using var attributes = new ImageAttributes();
+        attributes.SetColorMatrix(new ColorMatrix { Matrix33 = _opacity });
+        e.Graphics.DrawImage(_snapshot, ClientRectangle, 0, 0,
+            _snapshot.Width, _snapshot.Height, GraphicsUnit.Pixel, attributes);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) ClearSnapshot();
+        base.Dispose(disposing);
     }
 }
 
