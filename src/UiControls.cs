@@ -68,6 +68,93 @@ internal sealed class BufferedPanel : Panel
     }
 }
 
+internal sealed class ResizeSnapshotWindow : Form
+{
+    private Bitmap? _snapshot;
+
+    protected override bool ShowWithoutActivation => true;
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var cp = base.CreateParams;
+            cp.ExStyle |= 0x08000000 | 0x00000080; // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+            return cp;
+        }
+    }
+
+    public ResizeSnapshotWindow()
+    {
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.Manual;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
+                 ControlStyles.OptimizedDoubleBuffer, true);
+    }
+
+    public void ShowSnapshot(Form owner, Bitmap snapshot, Point location, int radius)
+    {
+        _snapshot?.Dispose();
+        _snapshot = snapshot;
+        Bounds = new Rectangle(location, snapshot.Size);
+        using var path = CreateRoundedPath(ClientRectangle, radius);
+        Region?.Dispose();
+        Region = new Region(path);
+        if (!Visible) Show(owner);
+        Invalidate();
+        Update();
+    }
+
+    public void HideSnapshot()
+    {
+        Hide();
+        _snapshot?.Dispose();
+        _snapshot = null;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        if (_snapshot != null) e.Graphics.DrawImageUnscaled(_snapshot, Point.Empty);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x0021) // WM_MOUSEACTIVATE
+        {
+            m.Result = new IntPtr(3); // MA_NOACTIVATE
+            return;
+        }
+        base.WndProc(ref m);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _snapshot?.Dispose();
+        base.Dispose(disposing);
+    }
+
+    private static GraphicsPath CreateRoundedPath(Rectangle bounds, int radius)
+    {
+        var path = new GraphicsPath();
+        radius = Math.Max(0, Math.Min(radius, Math.Min(bounds.Width, bounds.Height) / 2));
+        if (radius == 0)
+        {
+            path.AddRectangle(bounds);
+            return path;
+        }
+
+        int diameter = radius * 2;
+        path.AddArc(bounds.Left, bounds.Top, diameter, diameter, 180, 90);
+        path.AddArc(bounds.Right - diameter, bounds.Top, diameter, diameter, 270, 90);
+        path.AddArc(bounds.Right - diameter, bounds.Bottom - diameter, diameter, diameter, 0, 90);
+        path.AddArc(bounds.Left, bounds.Bottom - diameter, diameter, diameter, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+}
+
 // 子コントロールを個別に再描画せず、1枚の画像として滑らかにフェードさせる。
 internal sealed class FadeSnapshotControl : Control
 {

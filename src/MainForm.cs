@@ -235,6 +235,12 @@ internal sealed partial class MainForm : Form
     private IntPtr _nativeCornerHandle;
     private bool? _nativeCornersRounded;
     private bool _liveResizing;
+    private ResizeSnapshotWindow? _rightPanelResizeWindow;
+    private ResizeSnapshotWindow? _overlayFrameResizeWindow;
+    private Point _rightPanelResizeOffset;
+    private Point _overlayFrameResizeOffset;
+    private bool _rightPanelVisibleBeforeResize;
+    private bool _overlayFrameVisibleBeforeResize;
     private bool _overlayResizeSyncPending;
     private bool _editorUiBuilt;
     private bool _archiveBrowserBuilt;
@@ -317,6 +323,11 @@ internal sealed partial class MainForm : Form
 
             SaveSession();
             ToggleOverlayMode(false);
+        };
+        FormClosed += (_, _) =>
+        {
+            _rightPanelResizeWindow?.Dispose();
+            _overlayFrameResizeWindow?.Dispose();
         };
     }
 
@@ -2469,11 +2480,7 @@ internal sealed partial class MainForm : Form
 
         _canvas.SizeChanged += (_, _) =>
         {
-            if (_editorUiBuilt)
-            {
-                if (_liveResizing) UpdateSidebarPositionsDuringResize();
-                else UpdateSidebarBounds();
-            }
+            if (_editorUiBuilt && !_liveResizing) UpdateSidebarBounds();
             UpdateViewerNavPanelBounds();
             if (_archiveBrowserBuilt) UpdateArchiveBrowserBounds();
         };
@@ -3227,27 +3234,76 @@ internal sealed partial class MainForm : Form
         UpdateItemPanelPosition();
     }
 
-    private void UpdateSidebarPositionsDuringResize()
+    private void BeginEditorResizeSnapshots()
     {
-        int margin = 12;
-        int gap = 12;
-        int clientWidth = Math.Max(1, _canvas.ClientSize.Width);
-        int clientHeight = Math.Max(1, _canvas.ClientSize.Height);
-        int scrollbarInset = Math.Max(margin, CanvasSurface.ScrollbarSafeInset);
+        if (_rightPanelResizeWindow?.Visible == true || _overlayFrameResizeWindow?.Visible == true)
+            EndEditorResizeSnapshots();
+        _rightPanelVisibleBeforeResize = _rightPanel.Visible;
+        _overlayFrameVisibleBeforeResize = _overlayFrame.Visible;
+        var rightPanelScreen = _rightPanel.PointToScreen(Point.Empty);
+        var overlayFrameScreen = _overlayFrame.PointToScreen(Point.Empty);
+        _rightPanelResizeOffset = new Point(Bounds.Right - rightPanelScreen.X, rightPanelScreen.Y - Bounds.Top);
+        _overlayFrameResizeOffset = new Point(Bounds.Right - overlayFrameScreen.X, Bounds.Bottom - overlayFrameScreen.Y);
 
-        int overlayX = Math.Max(margin, clientWidth - scrollbarInset - _overlayFrame.Width);
-        int overlayY = Math.Max(margin, clientHeight - scrollbarInset - _overlayFrame.Height);
-        _overlayFrame.Location = new Point(overlayX, overlayY);
-
-        int pickerX = Math.Max(margin, clientWidth - scrollbarInset - _rightPanel.Width);
-        _rightPanel.Location = new Point(pickerX, margin);
-
-        if (_overlaySettingsPanel.Visible)
+        var rightPanelSnapshot = CaptureControlSnapshot(_rightPanel);
+        if (rightPanelSnapshot != null)
         {
-            int settingsX = Math.Max(margin, clientWidth - scrollbarInset - _overlaySettingsPanel.Width);
-            int settingsY = Math.Max(margin, overlayY - gap - _overlaySettingsPanel.Height);
-            _overlaySettingsPanel.Location = new Point(settingsX, settingsY);
+            _rightPanelResizeWindow ??= new ResizeSnapshotWindow();
+            _rightPanelResizeWindow.ShowSnapshot(this, rightPanelSnapshot, rightPanelScreen, CornerRadius + 4);
+            _rightPanel.Visible = false;
         }
+
+        var overlayFrameSnapshot = CaptureControlSnapshot(_overlayFrame);
+        if (overlayFrameSnapshot != null)
+        {
+            _overlayFrameResizeWindow ??= new ResizeSnapshotWindow();
+            _overlayFrameResizeWindow.ShowSnapshot(this, overlayFrameSnapshot, overlayFrameScreen, CornerRadius + 4);
+            _overlayFrame.Visible = false;
+        }
+    }
+
+    private void EndEditorResizeSnapshots(bool restoreControls = true)
+    {
+        if (restoreControls)
+        {
+            _rightPanel.Visible = _rightPanelVisibleBeforeResize;
+            _overlayFrame.Visible = _overlayFrameVisibleBeforeResize;
+            _rightPanel.Update();
+            _overlayFrame.Update();
+        }
+
+        _rightPanelResizeWindow?.HideSnapshot();
+        _overlayFrameResizeWindow?.HideSnapshot();
+    }
+
+    private static Bitmap? CaptureControlSnapshot(Control control)
+    {
+        if (!control.Visible || control.Width <= 0 || control.Height <= 0) return null;
+        var snapshot = new Bitmap(control.Width, control.Height);
+        try
+        {
+            using var graphics = Graphics.FromImage(snapshot);
+            graphics.CopyFromScreen(control.PointToScreen(Point.Empty), Point.Empty, control.Size,
+                CopyPixelOperation.SourceCopy);
+            return snapshot;
+        }
+        catch
+        {
+            snapshot.Dispose();
+            return null;
+        }
+    }
+
+    private void UpdateEditorResizeSnapshotLocations()
+    {
+        if (_rightPanelResizeWindow?.Visible == true)
+            _rightPanelResizeWindow.Location = new Point(
+                Bounds.Right - _rightPanelResizeOffset.X,
+                Bounds.Top + _rightPanelResizeOffset.Y);
+        if (_overlayFrameResizeWindow?.Visible == true)
+            _overlayFrameResizeWindow.Location = new Point(
+                Bounds.Right - _overlayFrameResizeOffset.X,
+                Bounds.Bottom - _overlayFrameResizeOffset.Y);
     }
 
     // ===== キャンバスイベント =====
@@ -4158,6 +4214,10 @@ internal sealed partial class MainForm : Form
             UpdateWindowRegion();
             QueueOverlaySizeSync();
         }
+        else if (_editorUiBuilt)
+        {
+            UpdateEditorResizeSnapshotLocations();
+        }
         PositionSessionTitle();
         UpdateCaptionGlyphs();
     }
@@ -4165,7 +4225,8 @@ internal sealed partial class MainForm : Form
     protected override void OnResizeBegin(EventArgs e)
     {
         _liveResizing = true;
-        _canvas.LiveResizeRendering = _viewerMode;
+        _canvas.LiveResizeRendering = true;
+        if (_editorUiBuilt) BeginEditorResizeSnapshots();
         if (_viewerMode)
         {
             _viewerChromeTimer.Stop();
@@ -4178,9 +4239,14 @@ internal sealed partial class MainForm : Form
     protected override void OnResizeEnd(EventArgs e)
     {
         base.OnResizeEnd(e);
-        _liveResizing = false;
         _canvas.LiveResizeRendering = false;
-        if (_editorUiBuilt) UpdateSidebarBounds();
+        if (_editorUiBuilt)
+        {
+            UpdateSidebarBounds();
+            EndEditorResizeSnapshots();
+            UpdateItemPanelPosition();
+        }
+        _liveResizing = false;
         _canvas.Invalidate();
         if (_viewerMode) ShowViewerChrome();
         UpdateWindowRegion();
