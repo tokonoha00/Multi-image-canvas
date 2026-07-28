@@ -1,6 +1,6 @@
 #define AppName "Multi Image Canvas"
 #ifndef AppVersion
-#define AppVersion "1.0.6"
+#define AppVersion "1.0.7"
 #endif
 #ifndef PublishDir
 #define PublishDir "publish"
