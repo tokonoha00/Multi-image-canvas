@@ -68,6 +68,7 @@ internal sealed partial class MainForm : Form
     private const int WM_NCMOUSELEAVE = 0x02A2;
     private const int WM_NCLBUTTONDOWN = 0x00A1;
     private const int WM_NCLBUTTONUP = 0x00A2;
+    private const int HTCLIENT = 1;
     private const int HTMAXBUTTON = 9;
     private const int HTLEFT = 10;
     private const int HTRIGHT = 11;
@@ -2383,9 +2384,8 @@ internal sealed partial class MainForm : Form
         control.MouseMove += (_, _) =>
         {
             var resizeCursor = CursorForHitTest(GetResizeHitTest(Cursor.Position, 8));
-            control.Cursor = resizeCursor ?? Cursors.Default;
+            Cursor.Current = resizeCursor ?? Cursors.Default;
         };
-        control.MouseLeave += (_, _) => control.Cursor = Cursors.Default;
     }
 
     private void BeginWindowMove()
@@ -4432,6 +4432,8 @@ internal sealed partial class MainForm : Form
                 m.Result = new IntPtr(1);
                 return;
             }
+            if (hitTest == HTCLIENT)
+                Cursor.Current = Cursors.Default;
         }
 
         if (m.Msg == WM_NCHITTEST)
