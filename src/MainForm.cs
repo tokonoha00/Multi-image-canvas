@@ -4222,6 +4222,13 @@ internal sealed partial class MainForm : Form
         UpdateCaptionGlyphs();
     }
 
+    protected override void OnLocationChanged(EventArgs e)
+    {
+        base.OnLocationChanged(e);
+        if (_liveResizing && _editorUiBuilt)
+            UpdateEditorResizeSnapshotLocations();
+    }
+
     protected override void OnResizeBegin(EventArgs e)
     {
         _liveResizing = true;
