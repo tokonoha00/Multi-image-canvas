@@ -59,6 +59,7 @@ internal sealed partial class MainForm
     {
         _tree.BackColor = t.TreeBg;
         _tree.ForeColor = t.TextPrimary;
+        _tree.Invalidate();
         _treeScrollBar.BackColor = t.TreeBg;
         _treeHScrollBar.BackColor = t.TreeBg;
         _treeScrollCorner.BackColor = t.TreeBg;
@@ -146,6 +147,14 @@ internal sealed partial class MainForm
         _tree.FullRowSelect = true;
         _tree.ShowLines = false;
         _tree.Font = new Font(Font.FontFamily, 9f);
+        _tree.DrawMode = TreeViewDrawMode.OwnerDrawText;
+        _tree.DrawNode += (_, e) =>
+        {
+            if (e.Node is not { } node) return;
+            var color = node.ForeColor.IsEmpty ? _tree.ForeColor : node.ForeColor;
+            TextRenderer.DrawText(e.Graphics, node.Text, _tree.Font, e.Bounds, color,
+                TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        };
         _tree.BeforeExpand += (_, e) => LoadNodeChildren(e.Node);
         _tree.AfterSelect += (_, e) => OnTreeSelected(e.Node);
         _tree.NodeMouseDoubleClick += (_, e) => OnTreeSelected(e.Node);
