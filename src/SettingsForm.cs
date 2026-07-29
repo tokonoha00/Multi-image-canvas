@@ -591,14 +591,15 @@ internal sealed class SettingsForm : Form
 // 「新しいキーを押してください」ダイアログ
 internal sealed class KeyCaptureForm : Form
 {
+    private readonly MouseShortcutHook _mouseCaptureHook = new();
     public Keys CapturedKeys { get; private set; } = Keys.None;
 
     public KeyCaptureForm(string actionLabel)
     {
         var t = Theme.Current;
         Text = Loc.T("キーの入力");
-        Width = 420;
-        Height = 170;
+        Width = 500;
+        Height = 180;
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -609,9 +610,9 @@ internal sealed class KeyCaptureForm : Form
 
         var label = new Label
         {
-            Text = string.Format(Loc.T("「{0}」に割り当てるキーを押してください\n(Escでキャンセル)"), Loc.T(actionLabel)),
+            Text = string.Format(Loc.T("「{0}」に割り当てるキーまたはマウスサイドボタンを押してください\n(Escでキャンセル)"), Loc.T(actionLabel)),
             Dock = DockStyle.Top,
-            Height = 50,
+            Height = 58,
             TextAlign = ContentAlignment.MiddleCenter,
             ForeColor = t.TextPrimary,
         };
@@ -625,6 +626,17 @@ internal sealed class KeyCaptureForm : Form
         };
         Controls.Add(display);
         Controls.Add(label);
+        Shown += (_, _) => _mouseCaptureHook.Start(gesture =>
+        {
+            CapturedKeys = gesture;
+            BeginInvoke(() =>
+            {
+                DialogResult = DialogResult.OK;
+                Close();
+            });
+            return true;
+        });
+        FormClosed += (_, _) => _mouseCaptureHook.Dispose();
 
         KeyDown += (_, e) =>
         {
@@ -650,4 +662,5 @@ internal sealed class KeyCaptureForm : Form
             Close();
         };
     }
+
 }

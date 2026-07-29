@@ -90,6 +90,57 @@ internal sealed class CanvasItem
 internal readonly record struct ItemState(
     RectangleF Dest, RectangleF Crop, float Rotation, bool FlipH, bool FlipV, float Opacity, bool Visible);
 
+// キャンバス間コピー用。コピー元ドキュメントの破棄後も使えるよう画像を独立して保持する。
+internal sealed class CanvasItemClipboard : IDisposable
+{
+    private readonly Image _image;
+    private readonly string _path;
+    private readonly ItemState _state;
+    private readonly bool _isPlaceholder;
+    private readonly bool _isAnimated;
+    private readonly Guid _sourceDocumentId;
+
+    private CanvasItemClipboard(CanvasItem item, Guid sourceDocumentId)
+    {
+        _image = (Image)item.Image.Clone();
+        _path = item.Path;
+        _state = item.Snapshot();
+        _isPlaceholder = item.IsPlaceholder;
+        _isAnimated = item.IsAnimated;
+        _sourceDocumentId = sourceDocumentId;
+    }
+
+    public static CanvasItemClipboard Create(CanvasItem item, Guid sourceDocumentId) => new(item, sourceDocumentId);
+
+    public CanvasItem CreateItem(Guid targetDocumentId, float sameCanvasOffset)
+    {
+        var state = _state;
+        if (targetDocumentId == _sourceDocumentId)
+        {
+            state = state with
+            {
+                Dest = new RectangleF(
+                    state.Dest.X + sameCanvasOffset,
+                    state.Dest.Y + sameCanvasOffset,
+                    state.Dest.Width,
+                    state.Dest.Height),
+            };
+        }
+
+        var item = new CanvasItem
+        {
+            Image = (Image)_image.Clone(),
+            Path = _path,
+            IsPlaceholder = _isPlaceholder,
+            IsAnimated = _isAnimated,
+        };
+        item.Restore(state);
+        return item;
+    }
+
+    public void Dispose() => _image.Dispose();
+}
+
 internal sealed class PaintStroke
 {
     public List<PointF> Points { get; } = [];

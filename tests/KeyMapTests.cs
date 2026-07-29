@@ -14,6 +14,10 @@ public class KeyMapTests
         Assert.Equal("file.save", id);
         Assert.True(map.TryGetAction(Keys.Control | Keys.Z, out id));
         Assert.Equal("edit.undo", id);
+        Assert.True(map.TryGetAction(Keys.Control | Keys.C, out id));
+        Assert.Equal("edit.copy", id);
+        Assert.True(map.TryGetAction(Keys.Control | Keys.V, out id));
+        Assert.Equal("edit.paste", id);
         Assert.True(map.TryGetAction(Keys.F11, out id));
         Assert.Equal("view.hideUi", id);
         Assert.False(map.TryGetAction(Keys.Control | Keys.F12, out _));
@@ -71,5 +75,29 @@ public class KeyMapTests
         foreach (var b in map.Bindings) b.Current = Keys.None;
         map.ResetAll();
         Assert.All(map.Bindings, b => Assert.Equal(b.Default, b.Current));
+    }
+
+    [Fact]
+    public void MouseSideButton_RoundTripsAndResolvesAction()
+    {
+        var map = new KeyMap();
+        var gesture = KeyMap.FromMouseButton(MouseButtons.XButton1, Keys.Control);
+        map.Bindings.First(b => b.Id == "edit.copy").Current = gesture;
+
+        var restored = new KeyMap();
+        restored.Load(map.Save());
+
+        Assert.True(KeyMap.IsMouseGesture(gesture));
+        Assert.Contains("Ctrl", KeyMap.ToDisplay(gesture));
+        Assert.True(restored.TryGetAction(gesture, out var id));
+        Assert.Equal("edit.copy", id);
+    }
+
+    [Fact]
+    public void MouseHook_RegistersWhenStarted()
+    {
+        using var hook = new MouseShortcutHook();
+        hook.Start(_ => false);
+        Assert.True(hook.IsRunning, $"Win32 error: {hook.LastError}");
     }
 }

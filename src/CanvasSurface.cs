@@ -659,6 +659,24 @@ internal sealed class CanvasSurface : Control
         _doc.NotifyChanged();
     }
 
+    public CanvasItemClipboard? CopySelected()
+    {
+        if (_doc == null || _selected == null) return null;
+        return CanvasItemClipboard.Create(_selected, _doc.Id);
+    }
+
+    public void Paste(CanvasItemClipboard clipboard)
+    {
+        if (_doc == null) return;
+        var item = clipboard.CreateItem(_doc.Id, 24f / Zoom);
+        _doc.RegisterImage(item.Image);
+        _doc.Items.Add(item);
+        _doc.Undo.Push(new AddItemsCommand(_doc, [item], "貼り付け"));
+        StartAnimationIfNeeded(item);
+        Select(item);
+        _doc.NotifyChanged();
+    }
+
     public void DeleteSelected()
     {
         if (_doc == null || _selected == null) return;

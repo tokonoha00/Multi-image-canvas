@@ -60,9 +60,9 @@ internal sealed class UndoStack
 }
 
 // 画像の追加
-internal sealed class AddItemsCommand(CanvasDocument doc, IReadOnlyList<CanvasItem> items) : IUndoCommand
+internal sealed class AddItemsCommand(CanvasDocument doc, IReadOnlyList<CanvasItem> items, string label = "画像の追加") : IUndoCommand
 {
-    public string Label => "画像の追加";
+    public string Label => label;
 
     public void Undo()
     {

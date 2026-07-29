@@ -507,6 +507,13 @@ public class LayoutSerializerTests : IDisposable
 
 public class CanvasShortcutTests
 {
+    [Fact]
+    public void MouseSideButton_IsAllowedForCanvasSwitching()
+    {
+        Assert.True(MainForm.IsCanvasShortcutAllowed(KeyMap.MouseXButton1));
+        Assert.True(MainForm.IsCanvasShortcutAllowed(KeyMap.MouseXButton2 | Keys.Control));
+    }
+
     [Theory]
     [InlineData(Keys.Control | Keys.Alt | Keys.D1, true)]
     [InlineData(Keys.F13, true)]

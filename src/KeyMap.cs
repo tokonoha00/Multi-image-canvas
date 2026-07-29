@@ -16,6 +16,9 @@ internal sealed class KeyBinding(string id, string category, string label, Keys 
 internal sealed class KeyMap
 {
     private static readonly KeysConverter Converter = new();
+    private const int MouseButtonMask = 0x03000000;
+    internal static readonly Keys MouseXButton1 = (Keys)0x01000000;
+    internal static readonly Keys MouseXButton2 = (Keys)0x02000000;
 
     public List<KeyBinding> Bindings { get; } =
     [
@@ -29,6 +32,8 @@ internal sealed class KeyMap
         new("tab.prev", "タブ", "前のキャンバスへ", Keys.Control | Keys.Alt | Keys.Left),
         new("edit.undo", "編集", "元に戻す", Keys.Control | Keys.Z),
         new("edit.redo", "編集", "やり直す", Keys.Control | Keys.Y),
+        new("edit.copy", "編集", "コピー", Keys.Control | Keys.C),
+        new("edit.paste", "編集", "貼り付け", Keys.Control | Keys.V),
         new("edit.duplicate", "編集", "複製", Keys.Control | Keys.D),
         new("edit.rotateCw", "編集", "右に90°回転", Keys.Control | Keys.R),
         new("edit.rotateCcw", "編集", "左に90°回転", Keys.Control | Keys.Shift | Keys.R),
@@ -68,9 +73,27 @@ internal sealed class KeyMap
     public static string ToDisplay(Keys keys)
     {
         if (keys == Keys.None) return Loc.IsEnglish ? "(None)" : "(なし)";
+        if (IsMouseGesture(keys))
+        {
+            var modifiers = keys & (Keys.Control | Keys.Alt | Keys.Shift);
+            var prefix = modifiers == Keys.None ? "" : ToDisplay(modifiers) + " + ";
+            return prefix + (((int)keys & MouseButtonMask) == (int)MouseXButton1
+                ? Loc.T("マウス 戻る")
+                : Loc.T("マウス 進む"));
+        }
         try { return Converter.ConvertToString(keys) ?? keys.ToString(); }
         catch { return keys.ToString(); }
     }
+
+    public static bool IsMouseGesture(Keys keys) => ((int)keys & MouseButtonMask) != 0;
+
+    public static Keys FromMouseButton(MouseButtons button, Keys modifiers = Keys.None) =>
+        (modifiers & (Keys.Control | Keys.Alt | Keys.Shift)) | button switch
+        {
+            MouseButtons.XButton1 => MouseXButton1,
+            MouseButtons.XButton2 => MouseXButton2,
+            _ => Keys.None,
+        };
 
     // セッションから復元。未知IDは無視し、存在しないIDは既定のまま
     public void Load(Dictionary<string, int>? saved)

@@ -98,6 +98,8 @@ internal sealed partial class MainForm : Form
 
     private readonly CanvasSurface _canvas = new();
     private readonly KeyMap _keyMap = new();
+    private readonly MouseShortcutHook _mouseShortcutHook = new();
+    private CanvasItemClipboard? _canvasClipboard;
 
     // ドキュメント (キャンバスタブ)
     private readonly List<CanvasDocument> _docs = [];
@@ -113,7 +115,7 @@ internal sealed partial class MainForm : Form
     private readonly List<ToolStripMenuItem> _menuButtons = [];
     private readonly Dictionary<string, ToolStripMenuItem> _actionMenuItems = [];
 
-    private ToolStripMenuItem? _undoMi, _redoMi, _naturalMi, _topmostMi;
+    private ToolStripMenuItem? _undoMi, _redoMi, _copyMi, _pasteMi, _naturalMi, _topmostMi;
     private ToolStripMenuItem? _overlayActiveMi, _clickThroughMi, _overlayFrameMi;
     private ToolStripMenuItem? _overlayMenuBtn;
     private ToolStripTrackBar? _opacityTrack;
@@ -327,6 +329,8 @@ internal sealed partial class MainForm : Form
         };
         FormClosed += (_, _) =>
         {
+            _canvasClipboard?.Dispose();
+            _mouseShortcutHook.Dispose();
             _rightPanelResizeWindow?.Dispose();
             _overlayFrameResizeWindow?.Dispose();
         };
@@ -787,7 +791,7 @@ internal sealed partial class MainForm : Form
         if (previousOwner != null) previousOwner.SwitchShortcut = Keys.None;
         doc.SwitchShortcut = keys;
         ReregisterGlobalHotkeys();
-        if (!_directCanvasHotkeys.Values.Contains(doc))
+        if (!KeyMap.IsMouseGesture(keys) && !_directCanvasHotkeys.Values.Contains(doc))
         {
             doc.SwitchShortcut = oldShortcut;
             if (previousOwner != null) previousOwner.SwitchShortcut = keys;
@@ -813,6 +817,7 @@ internal sealed partial class MainForm : Form
 
     internal static bool IsCanvasShortcutAllowed(Keys keys)
     {
+        if (KeyMap.IsMouseGesture(keys)) return true;
         if (keys == Keys.None || (keys & Keys.KeyCode) == Keys.None) return false;
         bool hasModifier = (keys & (Keys.Control | Keys.Alt | Keys.Shift)) != 0;
         var keyCode = keys & Keys.KeyCode;
@@ -1226,6 +1231,8 @@ internal sealed partial class MainForm : Form
         _actionMenuItems.Clear();
         _undoMi = null;
         _redoMi = null;
+        _copyMi = null;
+        _pasteMi = null;
         _naturalMi = null;
         _topmostMi = null;
         _overlayActiveMi = null;
@@ -2259,6 +2266,11 @@ internal sealed partial class MainForm : Form
         menu.DropDownItems.Add(_undoMi);
         menu.DropDownItems.Add(_redoMi);
         menu.DropDownItems.Add(new ToolStripSeparator());
+        _copyMi = MI("📋 " + Loc.T("コピー"), "edit.copy", (_, _) => CopySelectedImage());
+        _pasteMi = MI("📥 " + Loc.T("貼り付け"), "edit.paste", (_, _) => PasteImage());
+        menu.DropDownItems.Add(_copyMi);
+        menu.DropDownItems.Add(_pasteMi);
+        menu.DropDownItems.Add(new ToolStripSeparator());
         menu.DropDownItems.Add(MI("⟳ " + Loc.T("右に90°回転"), "edit.rotateCw", (_, _) => _canvas.RotateSelected(90)));
         menu.DropDownItems.Add(MI("⟲ " + Loc.T("左に90°回転"), "edit.rotateCcw", (_, _) => _canvas.RotateSelected(-90)));
         menu.DropDownItems.Add(MI("↔ " + Loc.T("左右反転"), "edit.flipH", (_, _) => _canvas.FlipSelected(true)));
@@ -2420,6 +2432,38 @@ internal sealed partial class MainForm : Form
         {
             _redoMi.Enabled = doc?.Undo.CanRedo == true;
             _redoMi.Text = doc?.Undo.NextRedoLabel is { } l ? $"↪ {Loc.T("やり直す")}: {Loc.T(l)}" : $"↪ {Loc.T("やり直す")}";
+        }
+        if (_copyMi != null) _copyMi.Enabled = _canvas.Selected != null;
+        if (_pasteMi != null) _pasteMi.Enabled = doc != null && _canvasClipboard != null;
+    }
+
+    private void CopySelectedImage()
+    {
+        try
+        {
+            var copy = _canvas.CopySelected();
+            if (copy == null) return;
+            _canvasClipboard?.Dispose();
+            _canvasClipboard = copy;
+            SyncMenuState();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, Loc.T("画像をコピーできません"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void PasteImage()
+    {
+        if (_canvasClipboard == null || ActiveDoc == null) return;
+        try
+        {
+            _canvas.Paste(_canvasClipboard);
+            SyncMenuState();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, Loc.T("画像を貼り付けできません"), MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -4101,10 +4145,12 @@ internal sealed partial class MainForm : Form
         base.OnHandleCreated(e);
         UpdateWindowRegion();
         RegisterGlobalHotkeys();
+        RefreshMouseShortcutHook();
     }
 
     protected override void OnHandleDestroyed(EventArgs e)
     {
+        _mouseShortcutHook.Stop();
         UnregisterGlobalHotkeys();
         base.OnHandleDestroyed(e);
     }
@@ -4114,6 +4160,7 @@ internal sealed partial class MainForm : Form
         if (!IsHandleCreated) return;
         UnregisterGlobalHotkeys();
         RegisterGlobalHotkeys();
+        RefreshMouseShortcutHook();
     }
 
     private void RegisterGlobalHotkeys()
@@ -4150,6 +4197,7 @@ internal sealed partial class MainForm : Form
         var failed = new List<CanvasDocument>();
         foreach (var doc in _docs.Where(d => d.SwitchShortcut != Keys.None))
         {
+            if (KeyMap.IsMouseGesture(doc.SwitchShortcut)) { id++; continue; }
             if (TryRegisterHotKey(id, doc.SwitchShortcut)) _directCanvasHotkeys[id] = doc;
             else failed.Add(doc);
             id++;
@@ -4168,6 +4216,7 @@ internal sealed partial class MainForm : Form
 
     private bool TryRegisterHotKey(int id, Keys keys)
     {
+        if (KeyMap.IsMouseGesture(keys)) return true;
         var keyCode = keys & Keys.KeyCode;
         if (keys == Keys.None || keyCode == Keys.None) return false;
 
@@ -4176,6 +4225,37 @@ internal sealed partial class MainForm : Form
         if ((keys & Keys.Alt) != 0) modifiers |= MOD_ALT;
         if ((keys & Keys.Shift) != 0) modifiers |= MOD_SHIFT;
         return RegisterHotKey(Handle, id, modifiers, (uint)keyCode);
+    }
+
+    private bool HandleMouseShortcut(Keys gesture)
+    {
+        if (Application.OpenForms.OfType<KeyCaptureForm>().Any()) return false;
+
+        var directCanvas = _docs.FirstOrDefault(doc => doc.SwitchShortcut == gesture);
+        if (directCanvas != null)
+        {
+            BeginInvoke(() =>
+            {
+                int index = _docs.IndexOf(directCanvas);
+                if (index >= 0) SelectDocument(index);
+            });
+            return true;
+        }
+
+        if (!_keyMap.TryGetAction(gesture, out var actionId)) return false;
+        bool global = actionId.StartsWith("overlay.", StringComparison.Ordinal)
+            || actionId is "tab.next" or "tab.prev";
+        if (!global && !MouseShortcutHook.IsCurrentProcessForeground()) return false;
+        BeginInvoke(() => ExecuteAction(actionId));
+        return true;
+    }
+
+    private void RefreshMouseShortcutHook()
+    {
+        bool needed = _keyMap.Bindings.Any(binding => KeyMap.IsMouseGesture(binding.Current))
+            || _docs.Any(doc => KeyMap.IsMouseGesture(doc.SwitchShortcut));
+        if (needed) _mouseShortcutHook.Start(HandleMouseShortcut);
+        else _mouseShortcutHook.Stop();
     }
 
     private void RemoveCanvasShortcutConflictsWithKeyMap()
@@ -4639,6 +4719,8 @@ internal sealed partial class MainForm : Form
             case "tab.prev": SelectNextCanvas(-1); break;
             case "edit.undo": _canvas.Undo(); break;
             case "edit.redo": _canvas.Redo(); break;
+            case "edit.copy": CopySelectedImage(); break;
+            case "edit.paste": PasteImage(); break;
             case "edit.duplicate": _canvas.DuplicateSelected(); break;
             case "edit.rotateCw": _canvas.RotateSelected(90); break;
             case "edit.rotateCcw": _canvas.RotateSelected(-90); break;
