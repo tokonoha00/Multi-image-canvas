@@ -7,7 +7,10 @@ namespace MultiImageCanvas;
 internal sealed class MouseShortcutHook : IDisposable
 {
     private const int WhMouseLl = 14;
+    private const int WmMButtonDown = 0x0207;
+    private const int WmMouseWheel = 0x020A;
     private const int WmXButtonDown = 0x020B;
+    private const int WmMouseHWheel = 0x020E;
 
     private readonly HookProc _callback;
     private IntPtr _handle;
@@ -47,14 +50,21 @@ internal sealed class MouseShortcutHook : IDisposable
 
     private IntPtr HookCallback(int code, IntPtr wParam, IntPtr lParam)
     {
-        if (code >= 0 && wParam.ToInt32() == WmXButtonDown && _handler != null)
+        if (code >= 0 && _handler != null)
         {
             var data = Marshal.PtrToStructure<MsllHookStruct>(lParam);
-            int button = (int)((data.MouseData >> 16) & 0xffff);
-            var gesture = KeyMap.FromMouseButton(
-                button == 1 ? MouseButtons.XButton1 : MouseButtons.XButton2,
-                Control.ModifierKeys);
-            if (_handler(gesture)) return new IntPtr(1);
+            int message = wParam.ToInt32();
+            var gesture = message switch
+            {
+                WmMButtonDown => KeyMap.FromMouseButton(MouseButtons.Middle, Control.ModifierKeys),
+                WmXButtonDown => KeyMap.FromMouseButton(
+                    ((data.MouseData >> 16) & 0xffff) == 1 ? MouseButtons.XButton1 : MouseButtons.XButton2,
+                    Control.ModifierKeys),
+                WmMouseWheel => KeyMap.FromMouseWheel((short)(data.MouseData >> 16), false, Control.ModifierKeys),
+                WmMouseHWheel => KeyMap.FromMouseWheel((short)(data.MouseData >> 16), true, Control.ModifierKeys),
+                _ => Keys.None,
+            };
+            if (gesture != Keys.None && _handler(gesture)) return new IntPtr(1);
         }
         return CallNextHookEx(_handle, code, wParam, lParam);
     }

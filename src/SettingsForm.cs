@@ -508,6 +508,13 @@ internal sealed class SettingsForm : Form
         if (dlg.ShowDialog(this) != DialogResult.OK || dlg.CapturedKeys == Keys.None) return;
         var keys = dlg.CapturedKeys;
 
+        if (KeyMap.RequiresMouseModifier(keys))
+        {
+            MessageBox.Show(this, Loc.T("中央クリックとホイール操作はCtrl / Alt / Shiftと組み合わせてください。"),
+                Loc.T("キー割り当て"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
         // 修飾なしの英数字は誤爆しやすいので拒否
         var baseKey = keys & Keys.KeyCode;
         bool hasModifier = (keys & (Keys.Control | Keys.Alt | Keys.Shift)) != 0;
@@ -610,7 +617,7 @@ internal sealed class KeyCaptureForm : Form
 
         var label = new Label
         {
-            Text = string.Format(Loc.T("「{0}」に割り当てるキーまたはマウスサイドボタンを押してください\n(Escでキャンセル)"), Loc.T(actionLabel)),
+            Text = string.Format(Loc.T("「{0}」に割り当てるキーまたはマウス入力を操作してください\n(Escでキャンセル)"), Loc.T(actionLabel)),
             Dock = DockStyle.Top,
             Height = 58,
             TextAlign = ContentAlignment.MiddleCenter,

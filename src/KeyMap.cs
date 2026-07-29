@@ -16,9 +16,14 @@ internal sealed class KeyBinding(string id, string category, string label, Keys 
 internal sealed class KeyMap
 {
     private static readonly KeysConverter Converter = new();
-    private const int MouseButtonMask = 0x03000000;
+    private const int MouseGestureMask = 0x7F000000;
     internal static readonly Keys MouseXButton1 = (Keys)0x01000000;
     internal static readonly Keys MouseXButton2 = (Keys)0x02000000;
+    internal static readonly Keys MouseMiddle = (Keys)0x04000000;
+    internal static readonly Keys MouseWheelUp = (Keys)0x08000000;
+    internal static readonly Keys MouseWheelDown = (Keys)0x10000000;
+    internal static readonly Keys MouseWheelLeft = (Keys)0x20000000;
+    internal static readonly Keys MouseWheelRight = (Keys)0x40000000;
 
     public List<KeyBinding> Bindings { get; } =
     [
@@ -77,23 +82,51 @@ internal sealed class KeyMap
         {
             var modifiers = keys & (Keys.Control | Keys.Alt | Keys.Shift);
             var prefix = modifiers == Keys.None ? "" : ToDisplay(modifiers) + " + ";
-            return prefix + (((int)keys & MouseButtonMask) == (int)MouseXButton1
-                ? Loc.T("マウス 戻る")
-                : Loc.T("マウス 進む"));
+            var gesture = (Keys)((int)keys & MouseGestureMask);
+            var label = gesture switch
+            {
+                var value when value == MouseXButton1 => "マウス 戻る",
+                var value when value == MouseXButton2 => "マウス 進む",
+                var value when value == MouseMiddle => "マウス 中央クリック",
+                var value when value == MouseWheelUp => "マウス ホイール上",
+                var value when value == MouseWheelDown => "マウス ホイール下",
+                var value when value == MouseWheelLeft => "マウス ホイール左",
+                var value when value == MouseWheelRight => "マウス ホイール右",
+                _ => "マウス入力",
+            };
+            return prefix + Loc.T(label);
         }
         try { return Converter.ConvertToString(keys) ?? keys.ToString(); }
         catch { return keys.ToString(); }
     }
 
-    public static bool IsMouseGesture(Keys keys) => ((int)keys & MouseButtonMask) != 0;
+    public static bool IsMouseGesture(Keys keys) => ((int)keys & MouseGestureMask) != 0;
+
+    public static bool RequiresMouseModifier(Keys keys)
+    {
+        if ((keys & (Keys.Control | Keys.Alt | Keys.Shift)) != Keys.None) return false;
+        var gesture = (Keys)((int)keys & MouseGestureMask);
+        return gesture == MouseMiddle
+            || gesture == MouseWheelUp
+            || gesture == MouseWheelDown
+            || gesture == MouseWheelLeft
+            || gesture == MouseWheelRight;
+    }
 
     public static Keys FromMouseButton(MouseButtons button, Keys modifiers = Keys.None) =>
-        (modifiers & (Keys.Control | Keys.Alt | Keys.Shift)) | button switch
+        (modifiers & (Keys.Control | Keys.Alt | Keys.Shift)) | (button switch
         {
             MouseButtons.XButton1 => MouseXButton1,
             MouseButtons.XButton2 => MouseXButton2,
+            MouseButtons.Middle => MouseMiddle,
             _ => Keys.None,
-        };
+        });
+
+    public static Keys FromMouseWheel(int delta, bool horizontal, Keys modifiers = Keys.None) =>
+        (modifiers & (Keys.Control | Keys.Alt | Keys.Shift))
+        | (horizontal
+            ? delta < 0 ? MouseWheelLeft : MouseWheelRight
+            : delta < 0 ? MouseWheelDown : MouseWheelUp);
 
     // セッションから復元。未知IDは無視し、存在しないIDは既定のまま
     public void Load(Dictionary<string, int>? saved)

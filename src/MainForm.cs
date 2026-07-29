@@ -754,7 +754,7 @@ internal sealed partial class MainForm : Form
         if (dialog.ShowDialog(this) != DialogResult.OK || dialog.CapturedKeys == Keys.None) return;
         var keys = dialog.CapturedKeys;
 
-        if (!IsCanvasShortcutAllowed(keys))
+        if (KeyMap.RequiresMouseModifier(keys) || !IsCanvasShortcutAllowed(keys))
         {
             MessageBox.Show(this,
                 Loc.T("キャンバス切り替えには修飾キーを含む組み合わせ、またはファンクションキーを割り当ててください。"),

@@ -94,6 +94,43 @@ public class KeyMapTests
     }
 
     [Fact]
+    public void AdditionalMouseGestures_MapDirectionsAndRequireModifiers()
+    {
+        Assert.Equal(KeyMap.MouseMiddle | Keys.Alt,
+            KeyMap.FromMouseButton(MouseButtons.Middle, Keys.Alt));
+        Assert.Equal(KeyMap.MouseWheelUp | Keys.Control,
+            KeyMap.FromMouseWheel(120, false, Keys.Control));
+        Assert.Equal(KeyMap.MouseWheelDown | Keys.Shift,
+            KeyMap.FromMouseWheel(-120, false, Keys.Shift));
+        Assert.Equal(KeyMap.MouseWheelRight | Keys.Control,
+            KeyMap.FromMouseWheel(120, true, Keys.Control));
+        Assert.Equal(KeyMap.MouseWheelLeft | Keys.Alt,
+            KeyMap.FromMouseWheel(-120, true, Keys.Alt));
+        Assert.Contains("Ctrl", KeyMap.ToDisplay(KeyMap.MouseWheelUp | Keys.Control));
+        Assert.NotEqual(KeyMap.ToDisplay(KeyMap.MouseWheelLeft), KeyMap.ToDisplay(KeyMap.MouseWheelRight));
+        Assert.True(KeyMap.RequiresMouseModifier(KeyMap.MouseMiddle));
+        Assert.True(KeyMap.RequiresMouseModifier(KeyMap.MouseWheelUp));
+        Assert.False(KeyMap.RequiresMouseModifier(KeyMap.MouseWheelUp | Keys.Control));
+        Assert.False(KeyMap.RequiresMouseModifier(KeyMap.MouseXButton1));
+    }
+
+    [Theory]
+    [InlineData(Keys.F24)]
+    [InlineData(Keys.MediaPlayPause)]
+    [InlineData(Keys.BrowserHome)]
+    public void SpecialKeyboardKeys_RoundTrip(Keys key)
+    {
+        var map = new KeyMap();
+        map.Bindings.First(b => b.Id == "edit.copy").Current = key;
+
+        var restored = new KeyMap();
+        restored.Load(map.Save());
+
+        Assert.True(restored.TryGetAction(key, out var id));
+        Assert.Equal("edit.copy", id);
+    }
+
+    [Fact]
     public void MouseHook_RegistersWhenStarted()
     {
         using var hook = new MouseShortcutHook();
