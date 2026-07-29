@@ -662,13 +662,14 @@ internal sealed class CanvasSurface : Control
     public CanvasItemClipboard? CopySelected()
     {
         if (_doc == null || _selected == null) return null;
-        return CanvasItemClipboard.Create(_selected, _doc.Id);
+        return CanvasItemClipboard.Create(_selected);
     }
 
     public void Paste(CanvasItemClipboard clipboard)
     {
         if (_doc == null) return;
-        var item = clipboard.CreateItem(_doc.Id, 24f / Zoom);
+        var center = ScreenToWorld(new Point(ClientSize.Width / 2, ClientSize.Height / 2));
+        var item = clipboard.CreateItem(center);
         _doc.RegisterImage(item.Image);
         _doc.Items.Add(item);
         _doc.Undo.Push(new AddItemsCommand(_doc, [item], "貼り付け"));

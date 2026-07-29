@@ -25,13 +25,19 @@ public class CanvasClipboardTests
             IsAnimated = false,
         };
 
-        using var clipboard = CanvasItemClipboard.Create(source, Guid.NewGuid());
-        var pasted = clipboard.CreateItem(Guid.NewGuid(), 24);
+        using var clipboard = CanvasItemClipboard.Create(source);
+        var pasted = clipboard.CreateItem(new PointF(500, 400));
         try
         {
             Assert.NotSame(source.Image, pasted.Image);
             Assert.Equal(source.Path, pasted.Path);
-            Assert.Equal(source.Snapshot(), pasted.Snapshot());
+            Assert.Equal(new RectangleF(350, 300, 300, 200), pasted.Dest);
+            Assert.Equal(source.Crop, pasted.Crop);
+            Assert.Equal(source.Rotation, pasted.Rotation);
+            Assert.Equal(source.FlipH, pasted.FlipH);
+            Assert.Equal(source.FlipV, pasted.FlipV);
+            Assert.Equal(source.Opacity, pasted.Opacity);
+            Assert.Equal(source.Visible, pasted.Visible);
             Assert.Equal(source.IsPlaceholder, pasted.IsPlaceholder);
         }
         finally
@@ -41,10 +47,9 @@ public class CanvasClipboardTests
     }
 
     [Fact]
-    public void CreateItem_OffsetsOnlyWhenPastingIntoSourceCanvas()
+    public void CreateItem_CentersImageAtTargetViewportPoint()
     {
         using var sourceImage = new Bitmap(10, 10);
-        var documentId = Guid.NewGuid();
         var source = new CanvasItem
         {
             Image = sourceImage,
@@ -53,18 +58,15 @@ public class CanvasClipboardTests
             Crop = new RectangleF(0, 0, 10, 10),
         };
 
-        using var clipboard = CanvasItemClipboard.Create(source, documentId);
-        var sameCanvas = clipboard.CreateItem(documentId, 12);
-        var otherCanvas = clipboard.CreateItem(Guid.NewGuid(), 12);
+        using var clipboard = CanvasItemClipboard.Create(source);
+        var pasted = clipboard.CreateItem(new PointF(200, 150));
         try
         {
-            Assert.Equal(new RectangleF(22, 32, 30, 40), sameCanvas.Dest);
-            Assert.Equal(source.Dest, otherCanvas.Dest);
+            Assert.Equal(new RectangleF(185, 130, 30, 40), pasted.Dest);
         }
         finally
         {
-            sameCanvas.Image.Dispose();
-            otherCanvas.Image.Dispose();
+            pasted.Image.Dispose();
         }
     }
 
@@ -74,6 +76,7 @@ public class CanvasClipboardTests
         using var sourceDocument = new CanvasDocument("Source");
         using var targetDocument = new CanvasDocument("Target");
         using var canvas = new CanvasSurface();
+        canvas.Size = new Size(800, 600);
         var sourceImage = new Bitmap(16, 12);
         sourceDocument.RegisterImage(sourceImage);
         var source = new CanvasItem
@@ -89,17 +92,21 @@ public class CanvasClipboardTests
         sourceDocument.Items.Add(source);
         canvas.Document = sourceDocument;
         canvas.Select(source);
-        var expectedState = source.Snapshot();
-
         using var clipboard = canvas.CopySelected();
         Assert.NotNull(clipboard);
         canvas.Document = null;
         sourceDocument.Dispose();
+        targetDocument.Zoom = 2f;
+        targetDocument.Scroll = new PointF(100, 50);
         canvas.Document = targetDocument;
         canvas.Paste(clipboard!);
 
         Assert.Single(targetDocument.Items);
-        Assert.Equal(expectedState, targetDocument.Items[0].Snapshot());
+        Assert.Equal(new RectangleF(170, 115, 160, 120), targetDocument.Items[0].Dest);
+        Assert.Equal(source.Crop, targetDocument.Items[0].Crop);
+        Assert.Equal(source.Rotation, targetDocument.Items[0].Rotation);
+        Assert.Equal(source.FlipH, targetDocument.Items[0].FlipH);
+        Assert.Equal(source.Opacity, targetDocument.Items[0].Opacity);
         Assert.NotSame(source.Image, targetDocument.Items[0].Image);
 
         canvas.Undo();

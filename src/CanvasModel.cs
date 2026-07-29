@@ -98,34 +98,28 @@ internal sealed class CanvasItemClipboard : IDisposable
     private readonly ItemState _state;
     private readonly bool _isPlaceholder;
     private readonly bool _isAnimated;
-    private readonly Guid _sourceDocumentId;
 
-    private CanvasItemClipboard(CanvasItem item, Guid sourceDocumentId)
+    private CanvasItemClipboard(CanvasItem item)
     {
         _image = (Image)item.Image.Clone();
         _path = item.Path;
         _state = item.Snapshot();
         _isPlaceholder = item.IsPlaceholder;
         _isAnimated = item.IsAnimated;
-        _sourceDocumentId = sourceDocumentId;
     }
 
-    public static CanvasItemClipboard Create(CanvasItem item, Guid sourceDocumentId) => new(item, sourceDocumentId);
+    public static CanvasItemClipboard Create(CanvasItem item) => new(item);
 
-    public CanvasItem CreateItem(Guid targetDocumentId, float sameCanvasOffset)
+    public CanvasItem CreateItem(PointF targetCenter)
     {
-        var state = _state;
-        if (targetDocumentId == _sourceDocumentId)
+        var state = _state with
         {
-            state = state with
-            {
-                Dest = new RectangleF(
-                    state.Dest.X + sameCanvasOffset,
-                    state.Dest.Y + sameCanvasOffset,
-                    state.Dest.Width,
-                    state.Dest.Height),
-            };
-        }
+            Dest = new RectangleF(
+                targetCenter.X - _state.Dest.Width / 2f,
+                targetCenter.Y - _state.Dest.Height / 2f,
+                _state.Dest.Width,
+                _state.Dest.Height),
+        };
 
         var item = new CanvasItem
         {
